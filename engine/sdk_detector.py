@@ -28,6 +28,8 @@ def detect_sdks() -> Dict[str, Any]:
         "python": shutil.which("python"),
         "pyinstaller": False,
         "java": shutil.which("java"),
+        "mingw_gxx": shutil.which("x86_64-w64-mingw32-g++"),
+        "mingw_windres": shutil.which("x86_64-w64-mingw32-windres"),
         "android_sdk": None,
         "android_build_tools": None,
         "summary_items": [],
@@ -178,11 +180,15 @@ def detect_sdks() -> Dict[str, Any]:
         info["summary_items"].append("Android SDK")
     if info["java"]:
         info["summary_items"].append("Java JDK")
+    if info["mingw_gxx"]:
+        info["summary_items"].append("MinGW-w64 (Windows .exe)")
 
     if info["cmake"] and info["msvc_cl"]:
         info["compilers"].append("CMake + Visual Studio 17 2022 (cl.exe)")
     elif info["msvc_cl"] or info["msbuild"]:
         info["compilers"].append("Visual Studio 17 2022 (MSBuild / cl.exe)")
+    elif info["mingw_gxx"]:
+        info["compilers"].append("MinGW-w64 x86_64 (.exe cross-compiler)")
     if info["dotnet"]:
         info["compilers"].append("dotnet CLI")
     if info["pyinstaller"]:

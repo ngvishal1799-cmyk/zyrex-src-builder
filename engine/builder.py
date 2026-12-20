@@ -367,7 +367,7 @@ def _execute_build_stages(
 
     final_artifact: Optional[Path] = None
 
-    if builder == "cmake_cpp" and sdks.get("cmake"):
+    if builder == "cmake_cpp" and sdks.get("cmake") and (sdks.get("msvc_cl") or sdks.get("msbuild")):
         cmake_bin = sdks["cmake"]
         cmake_build = build_dir / "cmake_build"
         cmake_build.mkdir(exist_ok=True)
@@ -391,85 +391,149 @@ def _execute_build_stages(
         shutil.copy2(found, final_artifact)
 
     elif builder in ("msvc_cl", "cmake_cpp"):
-        # Direct MSVC cl.exe + rc.exe build (also handles CMake projects when cmake.exe is absent)
+        # Direct MSVC cl.exe + rc.exe build (or MinGW-w64 cross-compile on Linux)
         vcvars = sdks.get("vcvars32") if arch == "x86" else sdks.get("vcvars64")
         if not vcvars:
-            raise MissingRequirementError("msvc", "MSVC C++ Build Tools (vcvars64.bat / cl.exe) not found on this machine.")
+            mingw_gxx = sdks.get("mingw_gxx")
+            if mingw_gxx:
+                log_cb("MSVC not present (Linux host) — cross-compiling Windows x64 .exe with MinGW-w64...")
+                cpp_sources = _collect_cpp_sources(ws_dir)
+                if not cpp_sources:
+                    raise RuntimeError("No C/C++ source files (.cpp/.c) found to compile.")
+                inc_dirs = _collect_include_dirs(ws_dir)
+                obj_dir = build_dir / "objs"
+                obj_dir.mkdir(parents=True, exist_ok=True)
+                out_exe = out_dir / f"{exe_name}.exe"
+                joined_src = "\n".join(s.read_text(encoding="utf-8", errors="ignore") for s in cpp_sources[:10])
+                is_gui = "WinMain" in joined_src and "int main(" not in joined_src and "void main(" not in joined_src
 
-        cmake_cands = sorted(
-            [p for p in ws_dir.rglob("CMakeLists.txt") if not _is_vendor_path(p, ws_dir)],
-            key=lambda p: len(p.parts),
-        )
-        parsed_cmake = _parse_cmakelists_for_msvc(cmake_cands[0]) if cmake_cands else None
+                cmd: List[str] = [mingw_gxx, "-std=c++17", "-O2" if config == "Release" else "-O0", "-D_UNICODE", "-DUNICODE"]
+                for d in inc_dirs:
+                    cmd.extend(["-I", str(d)])
+                cmd.extend(str(s) for s in cpp_sources)
 
-        if parsed_cmake:
-            log_cb(f"Parsed {cmake_cands[0].relative_to(ws_dir)} ({len(parsed_cmake['sources'])} source files) for direct MSVC cl.exe compilation...")
-            cpp_sources = parsed_cmake["sources"]
-            inc_dirs = parsed_cmake["include_dirs"]
-            win_libs = " ".join(parsed_cmake["libs"]) if parsed_cmake["libs"] else "user32.lib gdi32.lib advapi32.lib shell32.lib ole32.lib winhttp.lib ws2_32.lib"
-            def_flags = " ".join(parsed_cmake["defines"]) if parsed_cmake["defines"] else "/D_UNICODE /DUNICODE"
-            extra_cflags = " ".join(parsed_cmake["extra_opts"]) if parsed_cmake["extra_opts"] else "/utf-8"
-            extra_lflags = " ".join(f'"{o}"' for o in parsed_cmake["link_opts"])
-            subsys = "/SUBSYSTEM:WINDOWS" if parsed_cmake["is_win32"] else "/SUBSYSTEM:CONSOLE"
-            compile_cwd = parsed_cmake["work_dir"]
+                rc_path = ws_dir / "zyrex_resources.rc"
+                res_obj = obj_dir / "zyrex_resources.o"
+                windres = sdks.get("mingw_windres")
+                if windres and rc_path.exists():
+                    rrc = _run_streamed([windres, str(rc_path), "-O", "coff", "-o", str(res_obj)], ws_dir, log_cb, secret)
+                    if rrc == 0 and res_obj.exists():
+                        cmd.append(str(res_obj))
+                    else:
+                        log_cb("[WARN] windres skipped resource file; continuing without embedded .rc")
+
+                cmd.extend(["-o", str(out_exe), "-static", "-static-libgcc", "-static-libstdc++"])
+                if is_gui:
+                    cmd.append("-mwindows")
+                cmd.extend(["-luser32", "-lgdi32", "-ladvapi32", "-lshell32", "-lole32", "-lwinhttp", "-lws2_32"])
+
+                rc = _run_streamed(cmd, ws_dir, log_cb, secret)
+                if rc != 0 or not out_exe.exists():
+                    raise RuntimeError(f"MinGW-w64 .exe cross-compilation failed (exit {rc})")
+                final_artifact = out_exe
+            else:
+                raise MissingRequirementError("msvc", "MSVC C++ Build Tools (vcvars64.bat / cl.exe) not found on this machine.")
         else:
-            cpp_sources = _collect_cpp_sources(ws_dir)
-            if not cpp_sources:
-                raise RuntimeError("No C/C++ source files (.cpp/.c) found to compile.")
-            inc_dirs = _collect_include_dirs(ws_dir)
-            win_libs = "user32.lib gdi32.lib advapi32.lib shell32.lib ole32.lib winhttp.lib ws2_32.lib"
-            def_flags = "/D_UNICODE /DUNICODE"
-            extra_cflags = "/utf-8"
-            extra_lflags = ""
-            joined_src = "\n".join(s.read_text(encoding="utf-8", errors="ignore") for s in cpp_sources[:10])
-            subsys = "/SUBSYSTEM:WINDOWS" if ("WinMain" in joined_src and "int main(" not in joined_src and "void main(" not in joined_src) else "/SUBSYSTEM:CONSOLE"
-            compile_cwd = ws_dir
+            cmake_cands = sorted(
+                [p for p in ws_dir.rglob("CMakeLists.txt") if not _is_vendor_path(p, ws_dir)],
+                key=lambda p: len(p.parts),
+            )
+            parsed_cmake = _parse_cmakelists_for_msvc(cmake_cands[0]) if cmake_cands else None
 
-        obj_dir = build_dir / "objs"
-        obj_dir.mkdir(parents=True, exist_ok=True)
-        inc_flags = " ".join(f'/I"{d}"' for d in inc_dirs)
-        rc_path = ws_dir / "zyrex_resources.rc"
-        res_path = obj_dir / "zyrex_resources.res"
-        out_exe = out_dir / f"{exe_name}.exe"
+            if parsed_cmake:
+                log_cb(f"Parsed {cmake_cands[0].relative_to(ws_dir)} ({len(parsed_cmake['sources'])} source files) for direct MSVC cl.exe compilation...")
+                cpp_sources = parsed_cmake["sources"]
+                inc_dirs = parsed_cmake["include_dirs"]
+                win_libs = " ".join(parsed_cmake["libs"]) if parsed_cmake["libs"] else "user32.lib gdi32.lib advapi32.lib shell32.lib ole32.lib winhttp.lib ws2_32.lib"
+                def_flags = " ".join(parsed_cmake["defines"]) if parsed_cmake["defines"] else "/D_UNICODE /DUNICODE"
+                extra_cflags = " ".join(parsed_cmake["extra_opts"]) if parsed_cmake["extra_opts"] else "/utf-8"
+                extra_lflags = " ".join(f'"{o}"' for o in parsed_cmake["link_opts"])
+                subsys = "/SUBSYSTEM:WINDOWS" if parsed_cmake["is_win32"] else "/SUBSYSTEM:CONSOLE"
+                compile_cwd = parsed_cmake["work_dir"]
+            else:
+                cpp_sources = _collect_cpp_sources(ws_dir)
+                if not cpp_sources:
+                    raise RuntimeError("No C/C++ source files (.cpp/.c) found to compile.")
+                inc_dirs = _collect_include_dirs(ws_dir)
+                win_libs = "user32.lib gdi32.lib advapi32.lib shell32.lib ole32.lib winhttp.lib ws2_32.lib"
+                def_flags = "/D_UNICODE /DUNICODE"
+                extra_cflags = "/utf-8"
+                extra_lflags = ""
+                joined_src = "\n".join(s.read_text(encoding="utf-8", errors="ignore") for s in cpp_sources[:10])
+                subsys = "/SUBSYSTEM:WINDOWS" if ("WinMain" in joined_src and "int main(" not in joined_src and "void main(" not in joined_src) else "/SUBSYSTEM:CONSOLE"
+                compile_cwd = ws_dir
 
-        src_args = " ".join(f'"{s}"' for s in cpp_sources)
-        opt_flag = "/O2 /MD" if config == "Release" else "/Od /Zi /MDd"
+            obj_dir = build_dir / "objs"
+            obj_dir.mkdir(parents=True, exist_ok=True)
+            inc_flags = " ".join(f'/I"{d}"' for d in inc_dirs)
+            rc_path = ws_dir / "zyrex_resources.rc"
+            res_path = obj_dir / "zyrex_resources.res"
+            out_exe = out_dir / f"{exe_name}.exe"
 
-        vc_env = _get_vcvars_env(vcvars)
-        rc_cmd = f'rc /nologo /fo "{res_path}" "{rc_path}"'
-        cl_cmd = (
-            f'cl /nologo /MP /EHsc /std:c++17 {opt_flag} {extra_cflags} {def_flags} {inc_flags} '
-            f'/Fo"{obj_dir}\\\\" {src_args} "{res_path}" /Fe:"{out_exe}" /link {subsys} {extra_lflags} {win_libs}'
-        )
-        rc = _run_streamed(rc_cmd, compile_cwd, log_cb, secret, shell=True, env=vc_env)
-        if rc != 0:
-            raise RuntimeError(f"Resource compilation (rc.exe) failed (exit {rc})")
-        rc = _run_streamed(cl_cmd, compile_cwd, log_cb, secret, shell=True, env=vc_env)
-        if rc != 0 or not out_exe.exists():
-            raise RuntimeError(f"MSVC C++ compilation failed (exit {rc})")
-        final_artifact = out_exe
+            src_args = " ".join(f'"{s}"' for s in cpp_sources)
+            opt_flag = "/O2 /MD" if config == "Release" else "/Od /Zi /MDd"
+
+            vc_env = _get_vcvars_env(vcvars)
+            rc_cmd = f'rc /nologo /fo "{res_path}" "{rc_path}"'
+            cl_cmd = (
+                f'cl /nologo /MP /EHsc /std:c++17 {opt_flag} {extra_cflags} {def_flags} {inc_flags} '
+                f'/Fo"{obj_dir}\\\\" {src_args} "{res_path}" /Fe:"{out_exe}" /link {subsys} {extra_lflags} {win_libs}'
+            )
+            rc = _run_streamed(rc_cmd, compile_cwd, log_cb, secret, shell=True, env=vc_env)
+            if rc != 0:
+                raise RuntimeError(f"Resource compilation (rc.exe) failed (exit {rc})")
+            rc = _run_streamed(cl_cmd, compile_cwd, log_cb, secret, shell=True, env=vc_env)
+            if rc != 0 or not out_exe.exists():
+                raise RuntimeError(f"MSVC C++ compilation failed (exit {rc})")
+            final_artifact = out_exe
 
     elif builder == "msbuild_vcxproj":
         msbuild = sdks.get("msbuild")
         if not msbuild:
-            raise MissingRequirementError("msvc", "MSBuild.exe not found on this machine.")
-        slns = list(ws_dir.rglob("*.sln"))
-        vcxs = list(ws_dir.rglob("*.vcxproj"))
-        target_proj = slns[0] if slns else (vcxs[0] if vcxs else None)
-        if not target_proj:
-            raise RuntimeError("No .sln or .vcxproj found.")
-        plat = "Win32" if arch == "x86" else "x64"
-        rc = _run_streamed(
-            [msbuild, str(target_proj), f"/p:Configuration={config}", f"/p:Platform={plat}", "/m", "/nologo"],
-            ws_dir, log_cb, secret,
-        )
-        if rc != 0:
-            raise RuntimeError(f"MSBuild failed (exit {rc})")
-        found = _find_output_binary([ws_dir], exe_name, ".exe")
-        if not found:
-            raise RuntimeError("MSBuild completed but no .exe binary was found.")
-        final_artifact = out_dir / f"{exe_name}.exe"
-        shutil.copy2(found, final_artifact)
+            mingw_gxx = sdks.get("mingw_gxx")
+            if mingw_gxx:
+                log_cb("MSBuild not present (Linux host) — cross-compiling .vcxproj C/C++ sources to Windows x64 .exe with MinGW-w64...")
+                cpp_sources = _collect_cpp_sources(ws_dir)
+                if not cpp_sources:
+                    raise RuntimeError("No C/C++ source files (.cpp/.c) found to compile.")
+                inc_dirs = _collect_include_dirs(ws_dir)
+                obj_dir = build_dir / "objs"
+                obj_dir.mkdir(parents=True, exist_ok=True)
+                out_exe = out_dir / f"{exe_name}.exe"
+                joined_src = "\n".join(s.read_text(encoding="utf-8", errors="ignore") for s in cpp_sources[:10])
+                is_gui = "WinMain" in joined_src and "int main(" not in joined_src and "void main(" not in joined_src
+                cmd = [mingw_gxx, "-std=c++17", "-O2" if config == "Release" else "-O0", "-D_UNICODE", "-DUNICODE"]
+                for d in inc_dirs:
+                    cmd.extend(["-I", str(d)])
+                cmd.extend(str(s) for s in cpp_sources)
+                cmd.extend(["-o", str(out_exe), "-static", "-static-libgcc", "-static-libstdc++"])
+                if is_gui:
+                    cmd.append("-mwindows")
+                cmd.extend(["-luser32", "-lgdi32", "-ladvapi32", "-lshell32", "-lole32", "-lwinhttp", "-lws2_32"])
+                rc = _run_streamed(cmd, ws_dir, log_cb, secret)
+                if rc != 0 or not out_exe.exists():
+                    raise RuntimeError(f"MinGW-w64 .exe cross-compilation failed (exit {rc})")
+                final_artifact = out_exe
+            else:
+                raise MissingRequirementError("msvc", "MSBuild.exe not found on this machine.")
+        else:
+            slns = list(ws_dir.rglob("*.sln"))
+            vcxs = list(ws_dir.rglob("*.vcxproj"))
+            target_proj = slns[0] if slns else (vcxs[0] if vcxs else None)
+            if not target_proj:
+                raise RuntimeError("No .sln or .vcxproj found.")
+            plat = "Win32" if arch == "x86" else "x64"
+            rc = _run_streamed(
+                [msbuild, str(target_proj), f"/p:Configuration={config}", f"/p:Platform={plat}", "/m", "/nologo"],
+                ws_dir, log_cb, secret,
+            )
+            if rc != 0:
+                raise RuntimeError(f"MSBuild failed (exit {rc})")
+            found = _find_output_binary([ws_dir], exe_name, ".exe")
+            if not found:
+                raise RuntimeError("MSBuild completed but no .exe binary was found.")
+            final_artifact = out_dir / f"{exe_name}.exe"
+            shutil.copy2(found, final_artifact)
 
     elif builder == "dotnet_cli":
         dotnet = sdks.get("dotnet")
