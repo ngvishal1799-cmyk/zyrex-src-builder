@@ -622,45 +622,88 @@ def _patch_android_files(
                     fpath.write_text(t2, encoding="utf-8")
                     patched.append(rel)
 
+    # Fast in-memory image cache: decode & encode each uploaded image ONCE (critical for low-CPU hosts)
+    _png_cache: Dict[Tuple[str, Optional[Tuple[int, int]]], bytes] = {}
+
+    def _get_cached_png(key: str, resize: Optional[Tuple[int, int]] = None) -> Optional[bytes]:
+        ck = (key, resize)
+        if ck in _png_cache:
+            return _png_cache[ck]
+        src_p = assets.get(key)
+        if not src_p or not src_p.exists():
+            return None
+        try:
+            img = Image.open(io.BytesIO(src_p.read_bytes())).convert("RGBA")
+            if resize:
+                img = img.resize(resize, Image.Resampling.BILINEAR)
+            buf = io.BytesIO()
+            img.save(buf, format="PNG", compress_level=1)
+            data = buf.getvalue()
+            _png_cache[ck] = data
+            return data
+        except Exception:
+            return None
+
+    def _write_cached_png(key: str, dest: Path, resize: Optional[Tuple[int, int]] = None) -> bool:
+        data = _get_cached_png(key, resize)
+        if not data:
+            return False
+        try:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(data)
+            return True
+        except Exception:
+            return False
+
     # Generate mipmap launcher icons & replace existing ic_launcher / drawable logos
-    icon_src = assets.get("icon_png")
-    if icon_src and icon_src.exists():
-        raw = icon_src.read_bytes()
+    if assets.get("icon_png") and assets["icon_png"].exists():
         mipmaps = {"mipmap-mdpi": 48, "mipmap-hdpi": 72, "mipmap-xhdpi": 96, "mipmap-xxhdpi": 144, "mipmap-xxxhdpi": 192}
-        res_dirs = [p for p in ws_dir.rglob("res") if p.is_dir() and not _is_vendor_path(p, ws_dir)]
+        res_dirs: List[Path] = []
+        for dirpath, dirnames, _ in os.walk(ws_dir):
+            dirnames[:] = [d for d in dirnames if d not in IGNORED_DIRS]
+            if Path(dirpath).name == "res" and not _is_vendor_path(Path(dirpath), ws_dir):
+                res_dirs.append(Path(dirpath))
         for res_dir in res_dirs[:2]:
             for folder, px in mipmaps.items():
                 for ico_name in ("ic_launcher.png", "ic_launcher_round.png"):
                     dest = res_dir / folder / ico_name
-                    if _save_png(raw, dest, (px, px)):
+                    if _write_cached_png("icon_png", dest, (px, px)):
                         patched.append(str(dest.relative_to(ws_dir)).replace("\\", "/"))
             # Replace any existing ic_launcher* or ic_launcher_foreground* images
-            for img_p in res_dir.rglob("*"):
-                if img_p.is_file() and img_p.suffix.lower() in (".png", ".webp") and "ic_launcher" in img_p.stem.lower():
-                    if _save_png(raw, img_p):
-                        patched.append(str(img_p.relative_to(ws_dir)).replace("\\", "/"))
+            for dirpath, dirnames, filenames in os.walk(res_dir):
+                dirnames[:] = [d for d in dirnames if d not in IGNORED_DIRS]
+                for fname in filenames:
+                    img_p = Path(dirpath) / fname
+                    if img_p.suffix.lower() in (".png", ".webp") and "ic_launcher" in img_p.stem.lower():
+                        if _write_cached_png("icon_png", img_p):
+                            patched.append(str(img_p.relative_to(ws_dir)).replace("\\", "/"))
 
-    # Replace drawable/asset logos if app_logo / login_logo / splash_logo uploaded
-    for img_p in ws_dir.rglob("*"):
-        if not img_p.is_file() or img_p.suffix.lower() not in (".png", ".jpg", ".jpeg", ".webp"):
-            continue
-        if _is_vendor_path(img_p, ws_dir):
-            continue
-        low = img_p.name.lower()
-        rel = str(img_p.relative_to(ws_dir)).replace("\\", "/")
-        if "login" in low and "login_logo" in assets:
-            _save_png(assets["login_logo"].read_bytes(), img_p)
-            patched.append(rel)
-        elif "splash" in low and "splash_logo" in assets:
-            _save_png(assets["splash_logo"].read_bytes(), img_p)
-            patched.append(rel)
-        elif any(k in low for k in ("logo", "banner", "brand")) and "app_logo" in assets:
-            _save_png(assets["app_logo"].read_bytes(), img_p)
-            patched.append(rel)
-        elif "icon" in low and "ic_launcher" not in low and ("icon_png" in assets or "app_logo" in assets):
-            src_img = assets.get("icon_png") or assets.get("app_logo")
-            _save_png(src_img.read_bytes(), img_p)
-            patched.append(rel)
+    # Replace drawable/asset logos if app_logo / login_logo / splash_logo uploaded (pruned os.walk)
+    has_any_asset = any(k in assets for k in ("login_logo", "splash_logo", "app_logo", "icon_png"))
+    if has_any_asset:
+        for dirpath, dirnames, filenames in os.walk(ws_dir):
+            dirnames[:] = [d for d in dirnames if d not in IGNORED_DIRS]
+            for fname in filenames:
+                img_p = Path(dirpath) / fname
+                if img_p.suffix.lower() not in (".png", ".jpg", ".jpeg", ".webp"):
+                    continue
+                if _is_vendor_path(img_p, ws_dir):
+                    continue
+                low = fname.lower()
+                rel = str(img_p.relative_to(ws_dir)).replace("\\", "/")
+                if "login" in low and "login_logo" in assets:
+                    if _write_cached_png("login_logo", img_p):
+                        patched.append(rel)
+                elif "splash" in low and "splash_logo" in assets:
+                    if _write_cached_png("splash_logo", img_p):
+                        patched.append(rel)
+                elif any(k in low for k in ("logo", "banner", "brand")) and "app_logo" in assets:
+                    if _write_cached_png("app_logo", img_p):
+                        patched.append(rel)
+                elif "icon" in low and "ic_launcher" not in low and ("icon_png" in assets or "app_logo" in assets):
+                    key = "icon_png" if "icon_png" in assets else "app_logo"
+                    if _write_cached_png(key, img_p):
+                        patched.append(rel)
 
     return patched
 
@@ -818,6 +861,11 @@ def apply_rebranding(
                 _patch_cmakelists(fpath, branding, rc_path)
                 patched_targets.append(rel)
             elif ext in (".cpp", ".c", ".h", ".hpp", ".cs", ".py", ".pyw", ".java", ".kt"):
+                try:
+                    if fpath.stat().st_size > 1_500_000:
+                        continue
+                except OSError:
+                    continue
                 orig = fpath.read_text(encoding="utf-8", errors="ignore")
                 updated = _safe_source_string_replace(orig, unique_reps)
                 updated = _patch_split_brands(updated, disc.get("split_brands", []), branding["app_name"])
