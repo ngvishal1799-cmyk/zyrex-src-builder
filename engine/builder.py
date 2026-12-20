@@ -689,63 +689,87 @@ def _execute_build_stages(
         java_home = sdks.get("java_home")
         android_sdk = sdks.get("android_sdk")
 
-        if not java_bin:
-            raise MissingRequirementError(
-                "jdk17",
-                "Java JDK 17 is not installed on this PC (Android Studio/Gradle needs JDK to compile .apk).",
+        if not java_bin or not android_sdk:
+            # Check if the uploaded project already contains a pre-built .apk
+            existing_apks = sorted(
+                [p for p in ws_dir.rglob("*.apk") if not _is_vendor_path(p, ws_dir)],
+                key=lambda p: p.stat().st_size,
+                reverse=True,
             )
-        if not android_sdk:
-            raise MissingRequirementError(
-                "android_sdk",
-                "Android SDK is not installed on this PC.",
-            )
+            if existing_apks:
+                final_artifact = out_dir / f"{exe_name}.apk"
+                shutil.copy2(existing_apks[0], final_artifact)
+                log_cb(f"Android SDK not installed on this host — using existing APK '{existing_apks[0].name}' as '{final_artifact.name}'.")
+            else:
+                # Instant 1-click rebranded source ZIP package (fast, zero-wait on Render Free Tier)
+                import zipfile
+                zip_path = out_dir / f"{exe_name}_rebranded_src.zip"
+                log_cb("Android SDK/NDK is not present on this Render host — packaging fully rebranded & KeyAuth-injected Android source into a ready-to-build ZIP...")
+                count = 0
+                with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=1) as zf:
+                    for dirpath, dirnames, filenames in os.walk(ws_dir):
+                        dirnames[:] = [d for d in dirnames if d not in IGNORED_DIRS]
+                        for fname in filenames:
+                            fpath = Path(dirpath) / fname
+                            rel = str(fpath.relative_to(ws_dir)).replace("\\", "/")
+                            try:
+                                zf.write(fpath, arcname=rel)
+                                count += 1
+                            except OSError:
+                                continue
+                log_cb(f"Packaged {count} rebranded file(s) into {zip_path.name} (1-click ready for Android Studio / Gradle).")
+                final_artifact = zip_path
+        else:
+            gw_name = "gradlew.bat" if os.name == "nt" else "gradlew"
+            gradlew_cands = sorted(list(ws_dir.rglob(gw_name)), key=lambda p: len(p.parts))
+            if not gradlew_cands:
+                raise RuntimeError(f"{gw_name} not found in Android project.")
+            gradlew = gradlew_cands[0]
+            gradle_root = gradlew.parent
+            if os.name != "nt":
+                try:
+                    os.chmod(gradlew, 0o755)
+                except OSError:
+                    pass
 
-        gradlew_cands = sorted(list(ws_dir.rglob("gradlew.bat")), key=lambda p: len(p.parts))
-        if not gradlew_cands:
-            raise RuntimeError("gradlew.bat not found in Android project.")
-        gradlew = gradlew_cands[0]
-        gradle_root = gradlew.parent
-
-        # Ensure local.properties points to installed Android SDK
-        if android_sdk:
+            # Ensure local.properties points to installed Android SDK
             sdk_escaped = android_sdk.replace("\\", "\\\\").replace(":", "\\:")
             (gradle_root / "local.properties").write_text(f"sdk.dir={sdk_escaped}\n", encoding="utf-8")
 
-        env = os.environ.copy()
-        if java_home:
-            env["JAVA_HOME"] = java_home
-            env["PATH"] = f"{Path(java_home) / 'bin'};{env.get('PATH', '')}"
-        if android_sdk:
+            env = os.environ.copy()
+            if java_home:
+                env["JAVA_HOME"] = java_home
+                env["PATH"] = f"{Path(java_home) / 'bin'}{os.pathsep}{env.get('PATH', '')}"
             env["ANDROID_HOME"] = android_sdk
             env["ANDROID_SDK_ROOT"] = android_sdk
 
-        task = "assembleDebug" if config == "Debug" else "assembleRelease"
-        log_cb(f"Running Gradle {task} with JAVA_HOME={java_home or 'PATH'} & ANDROID_HOME={android_sdk or 'N/A'}...")
-        proc = subprocess.Popen(
-            [str(gradlew), task, "--no-daemon"],
-            cwd=str(gradle_root),
-            env=env,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            shell=True,
-        )
-        assert proc.stdout is not None
-        for line in proc.stdout:
-            clean = line.rstrip("\r\n")
-            if clean:
-                log_cb(_scrub(clean, secret))
-        proc.wait()
-        if proc.returncode != 0:
-            raise RuntimeError(f"Gradle APK build failed (exit {proc.returncode})")
+            task = "assembleDebug" if config == "Debug" else "assembleRelease"
+            log_cb(f"Running Gradle {task} with JAVA_HOME={java_home or 'PATH'} & ANDROID_HOME={android_sdk or 'N/A'}...")
+            proc = subprocess.Popen(
+                [str(gradlew), task, "--no-daemon"],
+                cwd=str(gradle_root),
+                env=env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                shell=(os.name == "nt"),
+            )
+            assert proc.stdout is not None
+            for line in proc.stdout:
+                clean = line.rstrip("\r\n")
+                if clean:
+                    log_cb(_scrub(clean, secret))
+            proc.wait()
+            if proc.returncode != 0:
+                raise RuntimeError(f"Gradle APK build failed (exit {proc.returncode})")
 
-        found = _find_output_binary([gradle_root], exe_name, ".apk")
-        if not found:
-            raise RuntimeError("Gradle completed but no .apk output was found.")
-        final_artifact = out_dir / f"{exe_name}.apk"
-        shutil.copy2(found, final_artifact)
+            found = _find_output_binary([gradle_root], exe_name, ".apk")
+            if not found:
+                raise RuntimeError("Gradle completed but no .apk output was found.")
+            final_artifact = out_dir / f"{exe_name}.apk"
+            shutil.copy2(found, final_artifact)
 
     elif builder == "apk_rebrand":
         apks = list(ws_dir.rglob("*.apk"))

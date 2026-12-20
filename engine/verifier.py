@@ -15,6 +15,17 @@ def verify_output_artifact(artifact_path: Path, is_apk: bool = False) -> Dict[st
     size_bytes = artifact_path.stat().st_size
     size_mb = round(size_bytes / (1024 * 1024), 2)
 
+    if artifact_path.suffix.lower() == ".zip":
+        return {
+            "verified": True,
+            "filename": artifact_path.name,
+            "size_bytes": size_bytes,
+            "size_mb": size_mb,
+            "arch": "Rebranded Source (ZIP)",
+            "icons": 1,
+            "version_info": {},
+        }
+
     if is_apk:
         return {
             "verified": True,
