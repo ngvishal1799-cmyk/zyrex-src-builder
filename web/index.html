@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ZYREX SRC BUILDER — Liquid Glass Edition</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <!-- Fullscreen Background Video -->
+  <video id="bgVideo" class="bg-video" autoplay muted loop playsinline preload="auto">
+    <source src="/media/background.mp4" type="video/mp4" />
+  </video>
+
+  <!-- Interactive Mouse-Tracking Liquid Fluid Canvas -->
+  <canvas id="liquidBgCanvas" class="liquid-bg-canvas" aria-hidden="true"></canvas>
+
+  <!-- Subtle Tint & Mouse Spotlight Orb -->
+  <div class="bg-overlay"></div>
+  <div id="cursorGlow" class="cursor-glow" aria-hidden="true"></div>
+
+  <!-- Toast Notifications -->
+  <div id="toastStack" class="toast-stack"></div>
+
+  <div class="page-shell">
+    <!-- Header -->
+    <header class="top-header">
+      <div class="header-pill glass-card">
+        <div class="brand-badge">Z</div>
+        <div class="brand-text-col">
+          <h1 class="brand-title">ZYREX SRC BUILDER</h1>
+          <p class="brand-subtitle">Liquid Glass APK &amp; EXE Rebranding &amp; Build Engine</p>
+        </div>
+        <span class="liquid-live-chip">
+          <span class="liquid-dot"></span>
+          LIQUID TRACKING
+        </span>
+      </div>
+    </header>
+
+    <!-- Card 1: Project Upload & Telemetry -->
+    <section class="glass-card upload-card" id="dropZone">
+      <div class="upload-hero">
+        <div class="upload-icon-wrap">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+            <polyline points="17 8 12 3 7 8"/>
+            <line x1="12" y1="3" x2="12" y2="15"/>
+          </svg>
+        </div>
+        <h2 class="upload-title">Import Authorized APK or EXE Source Project</h2>
+        <p class="upload-sub">Supports Android Studio / Gradle (APK), C# / .NET / C++ / Python (EXE), or compiled binary inspection</p>
+
+        <div class="add-project-wrap">
+          <button type="button" id="addProjectBtn" class="btn-add-project liquid-btn">
+            + ADD PROJECT <span class="caret">▾</span>
+          </button>
+          <div id="addProjectMenu" class="dropdown-menu hidden">
+            <button type="button" class="dropdown-item" id="optFolder">Upload Project Folder</button>
+            <button type="button" class="dropdown-item" id="optZip">Upload Project ZIP (.zip)</button>
+            <button type="button" class="dropdown-item" id="optSingle">Upload Single File (.exe / .apk / .cpp / .cs / .py)</button>
+            <div class="dropdown-divider"></div>
+            <button type="button" class="dropdown-item accent" id="optSampleCpp">Load Sample C++ Project</button>
+            <button type="button" class="dropdown-item accent" id="optSampleCs">Load Sample C# Project</button>
+          </div>
+        </div>
+
+        <input type="file" id="folderInput" webkitdirectory directory multiple hidden />
+        <input type="file" id="zipInput" accept=".zip" hidden />
+        <input type="file" id="singleInput" accept=".exe,.apk,.cpp,.c,.cs,.py,.zip" hidden />
+      </div>
+
+      <!-- Loaded Project Telemetry & Discovery Report -->
+      <div id="projectInfoWrap" class="project-info hidden">
+        <div class="project-info-header">
+          <div class="project-title-row">
+            <span class="label-muted">Selected Project:</span>
+            <strong id="projNameText" class="proj-name-cyan">-</strong>
+            <span id="projKindPill" class="pill-kind">Windows EXE Project</span>
+          </div>
+          <div class="project-actions-row">
+            <span id="projCompatPill" class="pill-ready">Compatible &amp; Ready</span>
+            <button type="button" id="removeProjectBtn" class="btn-remove">REMOVE PROJECT</button>
+          </div>
+        </div>
+
+        <div id="sdkLineText" class="sdk-line">Detecting local SDKs...</div>
+
+        <div class="metrics-grid">
+          <div class="metric-tile">
+            <span class="metric-label">LANGUAGE</span>
+            <span id="metricLang" class="metric-val">-</span>
+          </div>
+          <div class="metric-tile">
+            <span class="metric-label">FRAMEWORK</span>
+            <span id="metricFramework" class="metric-val">-</span>
+          </div>
+          <div class="metric-tile">
+            <span class="metric-label">FILES</span>
+            <span id="metricFiles" class="metric-val">0</span>
+          </div>
+          <div class="metric-tile">
+            <span class="metric-label">BUILDER</span>
+            <span id="metricBuilder" class="metric-val cyan">-</span>
+          </div>
+        </div>
+
+        <div class="discovery-box">
+          <div class="discovery-title">Branding Discovery Report (Detected Existing Branding)</div>
+          <div class="discovery-grid">
+            <div class="disc-item"><span>Old App Name:</span> <strong id="discOldApp">-</strong></div>
+            <div class="disc-item"><span>Old Product:</span> <strong id="discOldProduct">-</strong></div>
+            <div class="disc-item"><span>Old Company:</span> <strong id="discOldCompany">-</strong></div>
+            <div class="disc-item"><span>Icons / Logos:</span> <strong id="discIconsLogos">0 icon(s), 0 logo(s)</strong></div>
+          </div>
+          <div class="discovery-grid second-row">
+            <div class="disc-item"><span>Login / Splash Hits:</span> <strong id="discHits">0 login, 0 splash</strong></div>
+            <div class="disc-item"><span>KeyAuth SDK:</span> <strong id="discKeyAuth">Not detected</strong></div>
+          </div>
+          <div class="discovery-targets">
+            <span class="targets-label">Updatable targets:</span>
+            <span id="discTargets" class="targets-list">-</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Main Workspace Grid -->
+    <div class="workspace-grid">
+      <div class="left-col">
+        <!-- Application Branding Card -->
+        <section class="glass-card" id="secBranding">
+          <div class="card-head">
+            <h2 id="brandingHeading">EXE Application Branding</h2>
+            <p class="card-sub">Reflected directly in the rebuilt application</p>
+          </div>
+
+          <div class="form-grid-2">
+            <div class="field">
+              <label id="lblFilename" for="inpExeFilename">EXE Filename (without .exe)</label>
+              <input type="text" id="inpExeFilename" placeholder="ZYREX_SILENT_AIM" value="ZYREX_APP" />
+            </div>
+            <div class="field">
+              <label for="inpAppName">Application Name</label>
+              <input type="text" id="inpAppName" placeholder="ZYREX SILENT AIM" value="ZYREX APP" />
+            </div>
+            <div class="field">
+              <label for="inpProductName">Product Name</label>
+              <input type="text" id="inpProductName" placeholder="ZYREX SILENT AIM" value="ZYREX APP" />
+            </div>
+            <div class="field">
+              <label for="inpCompanyName">Company Name</label>
+              <input type="text" id="inpCompanyName" placeholder="REXA Studio" value="REXA Studio" />
+            </div>
+            <div class="field">
+              <label for="inpDeveloperName">Developer Name</label>
+              <input type="text" id="inpDeveloperName" placeholder="REXA" value="REXA" />
+            </div>
+            <div class="field">
+              <label for="inpVersion">Version Information</label>
+              <input type="text" id="inpVersion" placeholder="1.0.0.0" value="1.0.0.0" />
+            </div>
+          </div>
+
+          <div class="field full-row">
+            <label for="inpDescription">File Description</label>
+            <input type="text" id="inpDescription" placeholder="Built with ZYREX SRC BUILDER" value="Built with ZYREX SRC BUILDER" />
+          </div>
+
+          <div class="field full-row hidden" id="apkPackageRow">
+            <label for="inpPackageName">Android Package Name (Application ID)</label>
+            <input type="text" id="inpPackageName" placeholder="com.zyrex.app" value="com.zyrex.app" />
+          </div>
+
+          <!-- Logo & Icon Section -->
+          <div class="subsection-head">
+            <h3>Logo &amp; Icon</h3>
+            <p class="card-sub">Auto-converted to multi-resolution .ICO (EXE) or mipmap launcher icons (APK)</p>
+          </div>
+
+          <div class="assets-grid">
+            <div class="asset-card">
+              <div class="asset-thumb" id="thumbExeIcon"><span>ICON</span></div>
+              <div class="asset-meta">
+                <div class="asset-title" id="lblIconAsset">EXE Icon</div>
+                <button type="button" class="btn-upload-asset highlighted" data-asset="exe_icon">Upload Icon</button>
+              </div>
+              <input type="file" id="file_exe_icon" accept="image/*,.ico" hidden />
+            </div>
+
+            <div class="asset-card">
+              <div class="asset-thumb" id="thumbAppLogo"><span>LOGO</span></div>
+              <div class="asset-meta">
+                <div class="asset-title">Application Logo</div>
+                <button type="button" class="btn-upload-asset" data-asset="app_logo">Upload Logo</button>
+              </div>
+              <input type="file" id="file_app_logo" accept="image/*" hidden />
+            </div>
+
+            <div class="asset-card">
+              <div class="asset-thumb" id="thumbLoginLogo"><span>LOGIN</span></div>
+              <div class="asset-meta">
+                <div class="asset-title">Login Logo / Banner</div>
+                <button type="button" class="btn-upload-asset" data-asset="login_logo">Change Login</button>
+              </div>
+              <input type="file" id="file_login_logo" accept="image/*" hidden />
+            </div>
+
+            <div class="asset-card">
+              <div class="asset-thumb" id="thumbSplashLogo"><span>SPLASH</span></div>
+              <div class="asset-meta">
+                <div class="asset-title">Splash Screen Logo</div>
+                <button type="button" class="btn-upload-asset" data-asset="splash_logo">Change Splash</button>
+              </div>
+              <input type="file" id="file_splash_logo" accept="image/*" hidden />
+            </div>
+          </div>
+        </section>
+
+        <!-- KeyAuth Configuration Card -->
+        <section class="glass-card" id="secKeyAuth">
+          <div class="card-head-row">
+            <div>
+              <h2>KeyAuth Configuration</h2>
+              <p class="card-sub">Official KeyAuth v1.2 / v1.3 SDK Integration</p>
+            </div>
+            <span id="kaStatusPill" class="pill-unconfigured">unconfigured</span>
+          </div>
+
+          <label class="checkbox-row">
+            <input type="checkbox" id="chkKaEnabled" />
+            <span>Enable KeyAuth Authentication in Rebuilt Application</span>
+          </label>
+
+          <div id="kaFieldsWrap" class="ka-fields disabled-look">
+            <div class="form-grid-2">
+              <div class="field">
+                <label for="inpKaAppName">Application Name</label>
+                <input type="text" id="inpKaAppName" placeholder="MyKeyAuthApp" />
+              </div>
+              <div class="field">
+                <label for="inpKaAppId">Application ID</label>
+                <input type="text" id="inpKaAppId" placeholder="Optional App Id" />
+              </div>
+              <div class="field">
+                <label for="inpKaOwnerId">Owner ID</label>
+                <input type="text" id="inpKaOwnerId" placeholder="e.g. I6YbNFtPeB" />
+              </div>
+              <div class="field">
+                <label for="inpKaVersion">App Version</label>
+                <input type="text" id="inpKaVersion" value="1.0" placeholder="1.0" />
+              </div>
+              <div class="field">
+                <label for="inpKaSecret">App Secret</label>
+                <div class="secret-wrap">
+                  <input type="password" id="inpKaSecret" placeholder="64-char KeyAuth App Secret" />
+                  <button type="button" id="toggleSecretBtn" class="btn-eye" title="Show/Hide Secret">👁</button>
+                </div>
+              </div>
+              <div class="field">
+                <label for="inpKaEndpoint">KeyAuth API Endpoint</label>
+                <input type="text" id="inpKaEndpoint" value="https://keyauth.win/api/1.2/" />
+              </div>
+            </div>
+
+            <div class="ka-actions-row">
+              <label class="checkbox-row compact">
+                <input type="checkbox" id="chkHwidLock" checked />
+                <span>HWID Lock</span>
+              </label>
+              <button type="button" id="validateKaBtn" class="btn-secondary">Validate &amp; Test Connection</button>
+            </div>
+
+            <div id="kaBanner" class="ka-banner hidden"></div>
+          </div>
+        </section>
+      </div>
+
+      <!-- Right Column: Sticky Live Preview -->
+      <aside class="right-col">
+        <section class="glass-card sticky-preview" id="secPreview">
+          <div class="card-head">
+            <h2>Live Preview</h2>
+            <p class="card-sub" id="previewSubtitle">Windows EXE Preview</p>
+          </div>
+
+          <div class="preview-window">
+            <div class="preview-titlebar">
+              <div class="preview-tb-left">
+                <span class="mini-icon" id="previewMiniIcon">Z</span>
+                <span id="previewWinTitle">ZYREX APP</span>
+              </div>
+              <div class="preview-dots">
+                <span></span><span></span><span></span>
+              </div>
+            </div>
+
+            <div class="preview-body">
+              <div class="preview-app-row">
+                <div class="preview-big-icon" id="previewBigIcon">Z</div>
+                <div class="preview-app-meta">
+                  <div class="preview-app-name" id="previewAppName">ZYREX APP</div>
+                  <div class="preview-dev">Developer: <span id="previewDevName">REXA</span></div>
+                  <div class="preview-out">Output: <span id="previewOutputFile">ZYREX_APP.exe</span></div>
+                </div>
+              </div>
+
+              <div class="preview-section-lbl">LOGIN &amp; SPLASH PREVIEW</div>
+              <div class="preview-tabs">
+                <button type="button" class="preview-tab active" id="tabLogin">Login</button>
+                <button type="button" class="preview-tab" id="tabSplash">Splash</button>
+              </div>
+
+              <div class="preview-stage" id="previewStageLogin">
+                <div class="stage-banner" id="stageLoginBanner">
+                  <span class="stage-badge-text" id="stageLoginBrand">ZYREX APP</span>
+                </div>
+                <div class="stage-input-mock">License Key / Username</div>
+                <div class="stage-btn-mock" id="stageLoginBtn">Authenticate</div>
+              </div>
+
+              <div class="preview-stage hidden" id="previewStageSplash">
+                <div class="stage-splash-logo" id="stageSplashLogo">Z</div>
+                <div class="stage-splash-title" id="stageSplashTitle">ZYREX APP</div>
+                <div class="stage-splash-sub">Initializing modules • v<span id="stageSplashVer">1.0.0.0</span></div>
+                <div class="stage-loader-bar"><div class="stage-loader-fill"></div></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="preview-kv-list">
+            <div class="kv-row">
+              <span>Company</span>
+              <strong id="previewCompany">REXA Studio</strong>
+            </div>
+            <div class="kv-row">
+              <span>Version</span>
+              <strong id="previewVersion">1.0.0.0</strong>
+            </div>
+            <div class="kv-row">
+              <span>KeyAuth</span>
+              <strong id="previewKeyAuth">Disabled</strong>
+            </div>
+          </div>
+        </section>
+      </aside>
+    </div>
+
+    <!-- Build & Output Section -->
+    <section class="glass-card build-card" id="secBuild">
+      <div class="build-controls-row">
+        <div class="build-selects">
+          <select id="selConfig" class="dark-select">
+            <option value="Release" selected>Release</option>
+            <option value="Debug">Debug</option>
+          </select>
+          <select id="selArch" class="dark-select">
+            <option value="x64" selected>x64 (Windows 64-bit)</option>
+            <option value="x86">x86 (Windows 32-bit)</option>
+          </select>
+          <label class="checkbox-row compact">
+            <input type="checkbox" id="chkSelfContained" />
+            <span>Self-Contained (.NET)</span>
+          </label>
+        </div>
+
+        <button type="button" id="buildBtn" class="btn-build liquid-btn">
+          REBRAND &amp; BUILD
+        </button>
+      </div>
+
+      <div id="buildProgressWrap" class="build-progress-wrap hidden">
+        <div class="build-status-head">
+          <span id="buildStatusText">Validating source, branding, and KeyAuth configuration...</span>
+          <div class="build-status-right">
+            <button type="button" id="installReqBtn" class="btn-install-req hidden">Install Missing Requirement</button>
+            <span id="buildStagePill" class="pill-starting">starting</span>
+          </div>
+        </div>
+        <div class="progress-track">
+          <div id="buildProgressBar" class="progress-fill" style="width: 5%"></div>
+        </div>
+        <pre id="buildTerminal" class="build-terminal"></pre>
+      </div>
+
+      <div id="buildVerifiedBar" class="verified-bar hidden">
+        <div class="verified-info">
+          <strong>Build Verified!</strong>
+          <span>File: <code id="verifiedFilename">-</code> • Size: <span id="verifiedSize">-</span></span>
+        </div>
+        <a id="downloadArtifactBtn" href="#" class="btn-download liquid-btn">DOWNLOAD EXE</a>
+      </div>
+
+      <div id="verificationReportCard" class="verification-report hidden">
+        <div class="report-title">Post-Build Rebranding Verification Report</div>
+        <div id="verificationGrid" class="report-grid"></div>
+      </div>
+    </section>
+
+    <!-- Footer -->
+    <footer class="page-footer">
+      <span>ZYREX SRC BUILDER</span>
+      <span>Developer: <strong class="cyan">REXA</strong></span>
+    </footer>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
